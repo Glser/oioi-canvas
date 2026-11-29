@@ -85,6 +85,15 @@ function detailGroups(pricing: NewApiModelPricing, autoGroups?: string[]): strin
     return autoGroups?.length ? enabled.filter((group) => autoGroups.includes(group)) : enabled;
 }
 
+/** 估价适用的分组系数：交集分组倍率唯一时返回该值（auto 固定选组下本次调用的实际倍率），未知或冲突时返回 1。 */
+function estimateGroupFactor(pricing: NewApiModelPricing | undefined, groupRatios: Record<string, number>, autoGroups?: string[]): number {
+    if (!pricing) return 1;
+    const groups = detailGroups(pricing, autoGroups);
+    if (!groups.length) return 1;
+    const ratios = groups.map((group) => groupRatios[group]).filter((ratio): ratio is number => ratio != null);
+    return ratios.length === groups.length && ratios.every((ratio) => ratio === ratios[0]) ? ratios[0] : 1;
+}
+
 /** 单个分组下四项每百万 token 价，格式：输入 ¥x 输出 ¥x 缓存读取 ¥x 缓存写入 ¥x / M（未声明的项省略）。 */
 function formatGroupPrices(base: TierPricing | undefined, ratio: number): string {
     if (!base || base.inputPerMillion == null) return "";
@@ -112,9 +121,10 @@ function groupPriceLines(base: TierPricing | undefined, groups: string[], groupR
     return { detail, inline };
 }
 
-/** 把网关的计费声明转成一行价格标签；识别不了的退回 model_price / model_ratio 字段。 */
+/** 把网关的计费声明转成一行价格标签；识别不了的退回 model_price / model_ratio 字段。按次/按秒价乘适用分组系数。 */
 export function modelPriceSummary(pricing: NewApiModelPricing | undefined, groupRatios: Record<string, number> = {}, autoGroups?: string[]): ModelPriceSummary | null {
     if (!pricing) return null;
+    const factor = estimateGroupFactor(pricing, groupRatios, autoGroups);
     const tiers = extractTiers(pricing.billingExpr || "")
         .map((tier) => ({ label: tier.label, ...parseTier(tier.content) }))
         .filter((tier) => tier.perCall != null || tier.perSecond != null || tier.inputPerMillion != null);
@@ -122,11 +132,11 @@ export function modelPriceSummary(pricing: NewApiModelPricing | undefined, group
     if (tiers.length) {
         const seconds = tiers.filter((tier) => tier.perSecond != null).map((tier) => tier.perSecond!);
         if (seconds.length === tiers.length) {
-            const min = Math.min(...seconds);
-            const max = Math.max(...seconds);
+            const min = Math.min(...seconds) * factor;
+            const max = Math.max(...seconds) * factor;
             return {
                 label: min === max ? i18n.t("account.pricePerSecond", { price: formatNumber(min) }) : i18n.t("account.pricePerSecondRange", { min: formatNumber(min), max: formatNumber(max) }),
-                detail: tiers.map((tier) => `${tier.label}: ¥${formatNumber(tier.perSecond!)}/s`).join("；"),
+                detail: tiers.map((tier) => `${tier.label}: ¥${formatNumber(tier.perSecond! * factor)}/s`).join("；"),
             };
         }
         const first = tiers[0];
@@ -134,8 +144,8 @@ export function modelPriceSummary(pricing: NewApiModelPricing | undefined, group
         if (first.perCall != null) {
             const { detail } = groupPriceLines(tokenBase, detailGroups(pricing, autoGroups), groupRatios);
             return {
-                label: i18n.t("account.pricePerCall", { price: formatNumber(first.perCall) }),
-                detail: [tiers.map((tier) => `${tier.label}: ¥${formatNumber(tier.perCall ?? 0)}`).join("；"), ...detail].filter(Boolean).join("\n"),
+                label: i18n.t("account.pricePerCall", { price: formatNumber(first.perCall * factor) }),
+                detail: [tiers.map((tier) => `${tier.label}: ¥${formatNumber(tier.perCall! * factor)}`).join("；"), ...detail].filter(Boolean).join("\n"),
             };
         }
         if (first.inputPerMillion != null) {
@@ -151,7 +161,7 @@ export function modelPriceSummary(pricing: NewApiModelPricing | undefined, group
     }
 
     if (pricing.quotaType === 1 && typeof pricing.modelPrice === "number" && pricing.modelPrice > 0) {
-        return { label: i18n.t("account.pricePerCall", { price: formatNumber(pricing.modelPrice) }) };
+        return { label: i18n.t("account.pricePerCall", { price: formatNumber(pricing.modelPrice * factor) }) };
     }
     if (typeof pricing.modelRatio === "number" && pricing.modelRatio > 0) {
         return { label: i18n.t("account.priceRatio", { ratio: formatNumber(pricing.modelRatio) }) };
@@ -178,7 +188,7 @@ function matchVideoTierRate(rates: number[], expr: string, resolution: string): 
 }
 
 /**
- * 按当前所选参数估算一次生成的价格（¥）。
+ * 按当前所选参数估算一次生成的价格（¥），乘以适用分组系数。
  * 视频：`u("resolution") == "token" ? tier(档, u("seconds") * N) : ...` 按选中分辨率取每秒价 × 秒数，
  *       按次计费（`u("calls") * N`）取该档单价（一次生成 = 一次调用）；
  *       无条件单档（如 tier("720p", u("seconds") * 0.1)）直接用该档；无法定位档位时返回 null。
@@ -187,23 +197,30 @@ function matchVideoTierRate(rates: number[], expr: string, resolution: string): 
 export function estimateGenerationPrice(
     pricing: NewApiModelPricing | undefined,
     params: { kind: "video"; seconds: number; resolution?: string } | { kind: "image"; count: number },
+    groupRatios: Record<string, number> = {},
+    autoGroups?: string[],
 ): number | null {
     if (!pricing) return null;
+    const factor = estimateGroupFactor(pricing, groupRatios, autoGroups);
     const expr = pricing.billingExpr || "";
     const tiers = extractTiers(expr).map((tier) => ({ label: tier.label, ...parseTier(tier.content) }));
 
     if (params.kind === "video") {
         // 按次计费（u("calls") * N）的视频模型：一次生成 = 一次调用，价格与时长无关
         const calls = tiers.filter((tier) => tier.perCall != null);
-        if (calls.length && expr.includes('u("calls")')) return matchVideoTierRate(calls.map((tier) => tier.perCall!), expr, params.resolution || "");
+        if (calls.length && expr.includes('u("calls")')) return scaleEstimate(matchVideoTierRate(calls.map((tier) => tier.perCall!), expr, params.resolution || ""), factor);
         const perSecond = tiers.filter((tier) => tier.perSecond != null);
         if (!perSecond.length) return null;
         const rate = matchVideoTierRate(perSecond.map((tier) => tier.perSecond!), expr, params.resolution || "");
-        return rate != null ? rate * params.seconds : null;
+        return rate != null ? scaleEstimate(rate * params.seconds, factor) : null;
     }
 
     const fixed = tiers.find((tier) => tier.perCall != null);
-    if (fixed) return fixed.perCall! * params.count;
-    if (pricing.quotaType === 1 && typeof pricing.modelPrice === "number" && pricing.modelPrice > 0) return pricing.modelPrice * params.count;
+    if (fixed) return scaleEstimate(fixed.perCall! * params.count, factor);
+    if (pricing.quotaType === 1 && typeof pricing.modelPrice === "number" && pricing.modelPrice > 0) return scaleEstimate(pricing.modelPrice * params.count, factor);
     return null;
+}
+
+function scaleEstimate(value: number | null, factor: number) {
+    return value == null ? null : value * factor;
 }

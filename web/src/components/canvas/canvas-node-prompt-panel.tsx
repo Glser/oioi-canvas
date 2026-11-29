@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@/components/model-picker";
 import { defaultConfig, resolveModelFeatures, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { useNewApiStore } from "@/stores/use-newapi-store";
 import { resolutionToken, videoUploadLimits } from "@/lib/model-features";
 import { clampVideoSeconds } from "@/lib/media-size";
 import { estimateGenerationPrice, formatEstimatedPrice, resolveModelPricing } from "@/lib/model-pricing";
@@ -139,12 +140,13 @@ export function CanvasNodePromptPanel({
               .join(" ")
         : "";
 
-    // 按当前模型计费声明与所选参数估算本次生成价格（图片按张数、视频按分辨率×秒数），算不出不显示
+    // 按当前模型计费声明与所选参数估算本次生成价格（图片按张数、视频按分辨率×秒数），再乘适用分组系数，算不出不显示
     const estimatedPrice = useMemo(() => {
         if (mode !== "image" && mode !== "video") return null;
+        const { groupRatios, autoGroups } = useNewApiStore.getState();
         const pricing = resolveModelPricing(config, config.model);
-        if (mode === "video") return estimateGenerationPrice(pricing, { kind: "video", seconds: Number(clampVideoSeconds(config.videoSeconds || "6")), resolution: resolutionToken(config.vquality) });
-        return estimateGenerationPrice(pricing, { kind: "image", count: Math.max(1, Number(config.count) || 1) });
+        if (mode === "video") return estimateGenerationPrice(pricing, { kind: "video", seconds: Number(clampVideoSeconds(config.videoSeconds || "6")), resolution: resolutionToken(config.vquality) }, groupRatios, autoGroups);
+        return estimateGenerationPrice(pricing, { kind: "image", count: Math.max(1, Number(config.count) || 1) }, groupRatios, autoGroups);
     }, [config, mode]);
     const estimatedPriceLabel = estimatedPrice != null ? i18n.t("canvas.promptPanel.estimatedPrice", { price: formatEstimatedPrice(estimatedPrice) }) : "";
 

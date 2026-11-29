@@ -4,6 +4,7 @@ import { Check } from "lucide-react";
 import { ModelIcon } from "@/components/model-icon";
 import { cn } from "@/lib/utils";
 import { modelPriceSummary, resolveModelPricing } from "@/lib/model-pricing";
+import { useNewApiStore } from "@/stores/use-newapi-store";
 import { modelOptionLabel, modelOptionName, type AiConfig } from "@/stores/use-config-store";
 
 /** 产品线变体词：出现在第三段时视为独立家族（seedance-2.0-fast 与 seedance-2.0 分开），渠道代号（channel-xx/official-x/oa 等）才并入主家族。 */
@@ -30,9 +31,10 @@ export function groupModelsByFamily(options: string[]): ModelFamilyGroup[] {
     return [...families.entries()].map(([family, members]) => ({ family, members }));
 }
 
-/** 型号明细行的价格摘要：视频模型取各档每秒价（480p: ¥0.29/s · 720p: ¥0.44/s），按次/按 token 模型退回标签。 */
+/** 型号明细行的价格摘要：视频模型取各档每秒价（480p: ¥0.29/s · 720p: ¥0.44/s）乘适用分组系数，按次/按 token 模型退回标签。 */
 function memberPriceDetail(config: AiConfig, model: string) {
-    const summary = modelPriceSummary(resolveModelPricing(config, model));
+    const { groupRatios, autoGroups } = useNewApiStore.getState();
+    const summary = modelPriceSummary(resolveModelPricing(config, model), groupRatios, autoGroups);
     return summary?.detail && summary.detail !== summary.label ? summary.detail.split("\n")[0].replaceAll("；", " · ") : "";
 }
 

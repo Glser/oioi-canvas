@@ -15,6 +15,7 @@ import { PromptSelectDialog } from "@/components/prompts/prompt-select-dialog";
 import { clampVideoSeconds, computeVideoSize, inferVideoRatio } from "@/lib/media-size";
 import { normalizeVideoMode, resolutionLabel, resolutionToken, videoFeatureModes, videoUploadLimits, type VideoMediaType } from "@/lib/model-features";
 import { estimateGenerationPrice, formatEstimatedPrice, resolveModelPricing } from "@/lib/model-pricing";
+import { useNewApiStore } from "@/stores/use-newapi-store";
 import { formatBytes, formatDuration } from "@/lib/image-utils";
 import { generatedDownloadName } from "@/lib/download-name";
 import { deleteStoredMedia, resolveMediaUrl, uploadMediaFile } from "@/services/file-storage";
@@ -121,8 +122,8 @@ export default function VideoPage() {
         return normalized;
     })();
     const selectedApiFormat = modelApiFormatOf(effectiveConfig, model);
-    // 按当前模型计费声明估算本次生成价格（分辨率每秒价 × 时长），算不出不显示
-    const estimatedPrice = useMemo(() => estimateGenerationPrice(resolveModelPricing(effectiveConfig, model), { kind: "video", seconds: Number(clampVideoSeconds(effectiveConfig.videoSeconds || "6")), resolution: resolutionToken(effectiveConfig.vquality) }), [effectiveConfig, model]);
+    // 按当前模型计费声明估算本次生成价格（分辨率每秒价 × 时长 × 适用分组系数），算不出不显示
+    const estimatedPrice = useMemo(() => estimateGenerationPrice(resolveModelPricing(effectiveConfig, model), { kind: "video", seconds: Number(clampVideoSeconds(effectiveConfig.videoSeconds || "6")), resolution: resolutionToken(effectiveConfig.vquality) }, useNewApiStore.getState().groupRatios, useNewApiStore.getState().autoGroups), [effectiveConfig, model]);
     const estimatedPriceLabel = estimatedPrice != null ? i18n.t("workbench.generatePrice", { price: formatEstimatedPrice(estimatedPrice) }) : "";
     // 上传上限按各输入模式的最大值，请求前再按实际模式校验；Gemini 渠道参考视频/音频最多 1 个
     const uploadLimits = videoUploadLimits(videoFeature, videoMode);

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@/components/model-picker";
 import { defaultConfig, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
+import { useNewApiStore } from "@/stores/use-newapi-store";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasImageSettingsPopover } from "./canvas-image-settings-popover";
@@ -39,9 +40,9 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const hasAnyInput = Boolean(inputSummary.textCount || inputSummary.imageCount || inputSummary.videoCount || inputSummary.audioCount);
     const hasComposerContent = Boolean((node.metadata?.composerContent ?? node.metadata?.prompt ?? "").trim());
     const canGenerate = hasComposerContent || (mode === "audio" ? inputSummary.textCount > 0 : hasAnyInput);
-    // 按当前模型计费声明与所选参数估算本次生成价格，算不出不显示
+    // 按当前模型计费声明与所选参数估算本次生成价格，再乘适用分组系数，算不出不显示
     const estimatedPrice = mode === "image" || mode === "video"
-        ? estimateGenerationPrice(resolveModelPricing(config, config.model), mode === "video" ? { kind: "video", seconds: Number(clampVideoSeconds(config.videoSeconds || "6")), resolution: resolutionToken(config.vquality) } : { kind: "image", count: Math.max(1, Number(config.count) || 1) })
+        ? estimateGenerationPrice(resolveModelPricing(config, config.model), mode === "video" ? { kind: "video", seconds: Number(clampVideoSeconds(config.videoSeconds || "6")), resolution: resolutionToken(config.vquality) } : { kind: "image", count: Math.max(1, Number(config.count) || 1) }, useNewApiStore.getState().groupRatios, useNewApiStore.getState().autoGroups)
         : null;
     const estimatedPriceLabel = estimatedPrice != null ? i18n.t("canvas.promptPanel.estimatedPrice", { price: formatEstimatedPrice(estimatedPrice) }) : "";
 
