@@ -55,10 +55,37 @@ function findStoreCodex(): Promise<string | null> {
     });
 }
 
-/** 使用系统 PATH/PATHEXT 查找运行时；只执行版本查询，不安装工具、不读取凭证。Store 版 Codex 额外探测 MSIX 安装位置。 */
+async function findMacDesktopCli(id: string) {
+    if (id === "codex") {
+        for (const apps of ["/Applications", path.join(os.homedir(), "Applications")]) {
+            for (const relative of ["ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", "Codex.app/Contents/Resources/codex"]) {
+                const executable = await which(path.join(apps, relative), { nothrow: true });
+                if (executable) return executable;
+            }
+        }
+    }
+    if (id === "claude") {
+        const root = path.join(os.homedir(), "Library/Application Support/Claude/claude-code");
+        const directories = async (dir: string) => (await fs.promises.readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return [];
+            throw error;
+        })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+        const versions = await directories(root);
+        for (const version of versions.sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
+            for (const build of await directories(path.join(root, version))) {
+                const executable = await which(path.join(root, version, build, "claude.app/Contents/MacOS/claude"), { nothrow: true });
+                if (executable) return executable;
+            }
+        }
+    }
+    return null;
+}
+
+/** 优先查找 PATH 中的 CLI，再探测桌面安装位置。探测与会话启动共用同一个可执行文件。 */
 export async function detectRuntime(runtime: typeof runtimes[number]): Promise<DetectedRuntime> {
     let executable = await which(runtime.command).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
     if (!executable && runtime.id === "codex") executable = await findStoreCodex();
+    if (!executable && process.platform === "darwin") executable = await findMacDesktopCli(runtime.id);
     if (!executable) return { ...runtime, path: null, version: null, status: "missing" };
     return new Promise((resolve) => {
         const child = spawn(executable, ["--version"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
